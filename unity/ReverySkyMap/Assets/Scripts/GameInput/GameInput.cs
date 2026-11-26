@@ -28,7 +28,7 @@ public class GameInput : MonoBehaviour
   public event Action<Vector2, Vector2> OnPan; // (delta, currentPosition)
   public event Action<float> OnPinchZoom;
   public event Action<float> OnScrollZoom;
-  public event Action<float> OnOrbitDrag;
+  public event Action<Vector2> OnOrbitDrag;
 
   private Vector2 lastPressPos;
   private Vector2 startPos;
@@ -201,7 +201,7 @@ public class GameInput : MonoBehaviour
       if (rightDelta.sqrMagnitude > 0f)
       {
         lastRightMousePos = mousePos;
-        OnOrbitDrag?.Invoke(rightDelta.x);
+        OnOrbitDrag?.Invoke(rightDelta);
       }
     }
 

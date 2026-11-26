@@ -904,7 +904,7 @@ public class ObsidianBridgeEditModeTests
       cameraController.Focus(pivot.position, 6f);
 
       Vector3 storedTargetPos = GetPrivateField<Vector3>(cameraController, "targetPos");
-      float orbitHeight = GetPrivateField<float>(cameraController, "orbitHeight");
+      float orbitPitch = GetPrivateField<float>(cameraController, "orbitPitch");
       float orbitYaw = GetPrivateField<float>(cameraController, "orbitYaw");
       Vector3 expectedDirection = Quaternion.Euler(0f, 37f, 0f) * Vector3.forward;
       Vector3 expectedTargetPos = pivot.position + expectedDirection * 6f;
@@ -912,7 +912,7 @@ public class ObsidianBridgeEditModeTests
       Assert.That(storedTargetPos.y, Is.EqualTo(pivot.position.y).Within(0.0001f));
       Assert.That(storedTargetPos.x, Is.EqualTo(expectedTargetPos.x).Within(0.0001f));
       Assert.That(storedTargetPos.z, Is.EqualTo(expectedTargetPos.z).Within(0.0001f));
-      Assert.That(orbitHeight, Is.EqualTo(0f).Within(0.0001f));
+      Assert.That(orbitPitch, Is.EqualTo(0f).Within(0.0001f));
       Assert.That(orbitYaw, Is.EqualTo(37f).Within(0.0001f));
     }
     finally
@@ -951,10 +951,10 @@ public class ObsidianBridgeEditModeTests
       cameraController.ResetToStart();
 
       Vector3 storedTargetPos = GetPrivateField<Vector3>(cameraController, "targetPos");
-      float orbitHeight = GetPrivateField<float>(cameraController, "orbitHeight");
+      float orbitPitch = GetPrivateField<float>(cameraController, "orbitPitch");
 
       Assert.That(storedTargetPos.y, Is.EqualTo(pivot.y).Within(0.0001f));
-      Assert.That(orbitHeight, Is.EqualTo(0f).Within(0.0001f));
+      Assert.That(orbitPitch, Is.EqualTo(0f).Within(0.0001f));
     }
     finally
     {

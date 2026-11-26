@@ -52,8 +52,8 @@ Graph note titles support Latin text with accents, Cyrillic text, Simplified Chi
 ## Navigation
 
 - Pan: drag the graph with the primary mouse button to move the camera focus across the current layout.
-- Zoom: use the vertical slider on the left side of the graph, or use the mouse wheel for quick zooming.
-- Rotate: use the on-screen rotate controls, or hold the right mouse button and drag horizontally.
+- Zoom: use the vertical slider on the left side of the graph, or use the mouse wheel for quick zooming. Zooming all the way out fits the full graph in view.
+- Rotate: use the on-screen rotate controls, or hold the right mouse button and drag horizontally to orbit around the graph and vertically to orbit over or under it.
 - Node to note: click any node to fly to it and open its note.
 - Note to node: activate a note to find and highlight it on the graph.
 - Display mode: use the round view button to switch between detailed, simplified, and Landmarks views, each showing a different level of graph detail.

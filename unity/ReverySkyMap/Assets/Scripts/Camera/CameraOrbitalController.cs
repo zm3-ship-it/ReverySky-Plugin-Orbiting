@@ -49,6 +49,17 @@ public class CameraOrbitalController : MonoBehaviour
   [SerializeField] private float rotateSpeedDegrees = 90f;
   [SerializeField] private float orbitDragSensitivity = 0.15f;
 
+  /// <summary>
+  /// Vertical orbit limit in degrees; stays below 90 to avoid LookRotation flipping at the poles
+  /// </summary>
+  [SerializeField, Range(10f, 89f)] private float orbitPitchLimit = 85f;
+
+  [Header("Full Graph Zoom")]
+  /// <summary>
+  /// Extra distance multiplier applied to the fit-to-graph zoom-out limit
+  /// </summary>
+  [SerializeField, Min(1f)] private float fullGraphZoomMargin = 1.15f;
+
   [SerializeField] private float pivotFollowEps = 0.002f;
   [SerializeField] private float pivotFollowLerp = 12f;
   [SerializeField] private float pivotFollowMaxSpeed = 6f;
@@ -64,14 +75,14 @@ public class CameraOrbitalController : MonoBehaviour
   private float orbitYaw;
 
   /// <summary>
+  /// Vertical angle above (+) or below (-) the focus equator
+  /// </summary>
+  private float orbitPitch;
+
+  /// <summary>
   /// Distance to center
   /// </summary>
   private float orbitRadius;
-
-  /// <summary>
-  /// Height above center
-  /// </summary>
-  private float orbitHeight;
 
   /// <summary>
   /// Additional orbital focus shift (panning)
@@ -104,6 +115,13 @@ public class CameraOrbitalController : MonoBehaviour
   private float dateZMin;
   private float dateZMax;
 
+  private Camera viewCamera;
+
+  /// <summary>
+  /// Zoom-out limit: the configured maximum, extended so the whole graph fits in view
+  /// </summary>
+  private float EffectiveRadiusMax => Mathf.Max(orbitRadiusMax, CalculateFullGraphDistance());
+
   private Vector3 ActivePivotPos
   {
     get
@@ -123,6 +141,7 @@ public class CameraOrbitalController : MonoBehaviour
   {
     targetPos = transform.position;
     targetRot = transform.rotation;
+    viewCamera = GetComponent<Camera>();
 
     GameInput.Instance.OnPan += HandlePan;
     GameInput.Instance.OnPinchZoom += HandlePinchZoom;
@@ -142,8 +161,7 @@ public class CameraOrbitalController : MonoBehaviour
 
     if (zoomSlider != null)
     {
-      float relative = Mathf.InverseLerp(orbitRadiusMin, orbitRadiusMax, orbitRadius);
-      zoomSlider.SetValueWithoutNotify(relative);
+      SyncZoomSliderFromRadius();
       zoomSlider.onValueChanged.AddListener(HandleZoomChanged);
     }
 
@@ -243,20 +261,27 @@ public class CameraOrbitalController : MonoBehaviour
     Vector3 center = ActivePivotPos + orbitPanOffset;
     Vector3 offset = targetPos - center;
 
-    orbitHeight = offset.y;
-
     Vector2 flat = new Vector2(offset.x, offset.z);
-    orbitRadius = flat.magnitude;
+    orbitRadius = offset.magnitude;
 
     if (orbitRadius < 0.001f)
     {
       orbitRadius = Mathf.Max(orbitRadiusMin, 0.01f);
       orbitYaw = 0f;
+      orbitPitch = 0f;
     }
     else
     {
       // Angle around Y: (x,z) → (orbitYaw)
-      orbitYaw = Mathf.Atan2(flat.x, flat.y) * Mathf.Rad2Deg;
+      if (flat.sqrMagnitude > 0.000001f)
+        orbitYaw = Mathf.Atan2(flat.x, flat.y) * Mathf.Rad2Deg;
+
+      float pitch = Mathf.Atan2(offset.y, flat.magnitude) * Mathf.Rad2Deg;
+      orbitPitch = Mathf.Clamp(pitch, -orbitPitchLimit, orbitPitchLimit);
+
+      // Re-derive the position when the pitch was clamped so the camera never sits on a pole
+      if (!Mathf.Approximately(orbitPitch, pitch))
+        targetPos = center + CalculateOrbitOffset();
     }
 
     // Camera looks toward the center
@@ -288,7 +313,7 @@ public class CameraOrbitalController : MonoBehaviour
     // Take the current camera position as targetPos
     targetPos = transform.position;
 
-    // Calculate orbitYaw / orbitRadius / orbitHeight and target rotation
+    // Calculate orbitYaw / orbitPitch / orbitRadius and target rotation
     SyncOrbitFromTarget();
 
     // Start from the correct state
@@ -307,23 +332,80 @@ public class CameraOrbitalController : MonoBehaviour
     // Current orbital focus with panning
     Vector3 focus = ActivePivotPos + orbitPanOffset;
 
-    // Base vector from focus + height / radius
-    Vector3 offset = new Vector3(0f, orbitHeight, orbitRadius);
-
-    // Rotation around Y axis by orbitYaw
-    Quaternion yawRot = Quaternion.Euler(0f, orbitYaw, 0f);
-    offset = yawRot * offset;
-
     // Camera position toward focus point
-    targetPos = focus + offset;
+    targetPos = focus + CalculateOrbitOffset();
     targetRot = Quaternion.LookRotation(focus - targetPos, Vector3.up);
+  }
+
+  /// <summary>
+  /// Spherical offset from the focus by yaw (around Y), pitch (above/below equator) and radius
+  /// </summary>
+  private Vector3 CalculateOrbitOffset()
+  {
+    return Quaternion.Euler(-orbitPitch, orbitYaw, 0f) * new Vector3(0f, 0f, orbitRadius);
+  }
+
+  /// <summary>
+  /// Camera distance from the active focus at which the whole graph bounding sphere fits in view
+  /// </summary>
+  private float CalculateFullGraphDistance()
+  {
+    var cartographer = Cartographer.I;
+    if (cartographer == null)
+      return 0f;
+
+    var cam = viewCamera != null ? viewCamera : Camera.main;
+    if (cam == null || cam.orthographic)
+      return 0f;
+
+    // Sphere around the map center, seen from a focus that may be off-center (node pivot or pan)
+    Vector3 focus = ActivePivotPos + orbitPanOffset;
+    float sphereRadius = cartographer.BoundRadius + Vector3.Distance(focus, cartographer.Pivot);
+
+    float verticalHalfFov = cam.fieldOfView * 0.5f * Mathf.Deg2Rad;
+    float horizontalHalfFov = Mathf.Atan(Mathf.Tan(verticalHalfFov) * cam.aspect);
+    float halfFov = Mathf.Min(verticalHalfFov, horizontalHalfFov);
+
+    if (halfFov < 0.01f)
+      return 0f;
+
+    float distance = sphereRadius / Mathf.Sin(halfFov) * fullGraphZoomMargin;
+
+    // Keep the far side of the graph inside the clip range
+    return Mathf.Min(distance, cam.farClipPlane - sphereRadius);
   }
 
   private void HandleZoomChanged(float value)
   {
     // Zoom is distance change from center to the camera
-    orbitRadius = Mathf.Lerp(orbitRadiusMin, orbitRadiusMax, value);
+    orbitRadius = Mathf.Lerp(orbitRadiusMin, EffectiveRadiusMax, value);
     RebuildOrbitTarget();
+  }
+
+  /// <summary>
+  /// Applies a zoom step in normalized zoom units; positive delta zooms in
+  /// </summary>
+  private void ApplyZoomDelta(float zoomInDelta)
+  {
+    // Derive from the current radius, not the slider value, because the zoom-out limit follows graph size
+    float radiusMax = EffectiveRadiusMax;
+    float t = Mathf.InverseLerp(orbitRadiusMin, radiusMax, orbitRadius);
+    t = Mathf.Clamp01(t - zoomInDelta);
+    orbitRadius = Mathf.Lerp(orbitRadiusMin, radiusMax, t);
+
+    if (zoomSlider != null)
+      zoomSlider.SetValueWithoutNotify(t);
+
+    RebuildOrbitTarget();
+  }
+
+  private void SyncZoomSliderFromRadius()
+  {
+    if (zoomSlider == null)
+      return;
+
+    float relative = Mathf.InverseLerp(orbitRadiusMin, EffectiveRadiusMax, orbitRadius);
+    zoomSlider.SetValueWithoutNotify(relative);
   }
 
   private void HandlePan(Vector2 delta, Vector2 pos)
@@ -361,19 +443,7 @@ public class CameraOrbitalController : MonoBehaviour
   {
     // pinchDelta > 0 when fingers move apart
     // We want pinch-out => zoom IN (closer) => smaller orbitRadius => smaller slider value
-    if (zoomSlider != null)
-    {
-      float next = Mathf.Clamp01(zoomSlider.value - pinchDelta * pinchZoomSensitivity);
-      zoomSlider.SetValueWithoutNotify(next);
-      HandleZoomChanged(next); 
-    }
-    else
-    {
-      float t = Mathf.InverseLerp(orbitRadiusMin, orbitRadiusMax, orbitRadius);
-      t = Mathf.Clamp01(t - pinchDelta * pinchZoomSensitivity);
-      orbitRadius = Mathf.Lerp(orbitRadiusMin, orbitRadiusMax, t);
-      RebuildOrbitTarget();
-    }
+    ApplyZoomDelta(pinchDelta * pinchZoomSensitivity);
   }
 
   public void SetActivePivot(Transform pivot, bool resetPanOffset = true)
@@ -392,26 +462,22 @@ public class CameraOrbitalController : MonoBehaviour
     if (Mathf.Approximately(wheelDelta, 0f))
       return;
 
-    if (zoomSlider != null)
-    {
-      float next = Mathf.Clamp01(zoomSlider.value - wheelDelta * scrollZoomSensitivity);
-      zoomSlider.SetValueWithoutNotify(next);
-      HandleZoomChanged(next);
-      return;
-    }
-
-    float t = Mathf.InverseLerp(orbitRadiusMin, orbitRadiusMax, orbitRadius);
-    t = Mathf.Clamp01(t - wheelDelta * scrollZoomSensitivity);
-    orbitRadius = Mathf.Lerp(orbitRadiusMin, orbitRadiusMax, t);
-    RebuildOrbitTarget();
+    ApplyZoomDelta(wheelDelta * scrollZoomSensitivity);
   }
 
-  private void HandleOrbitDrag(float deltaX)
+  private void HandleOrbitDrag(Vector2 delta)
   {
-    if (Mathf.Abs(deltaX) < 0.001f)
+    if (delta.sqrMagnitude < 0.000001f)
       return;
 
-    orbitYaw += deltaX * orbitDragSensitivity;
+    orbitYaw += delta.x * orbitDragSensitivity;
+
+    // Dragging up raises the camera above the focus
+    orbitPitch = Mathf.Clamp(
+      orbitPitch - delta.y * orbitDragSensitivity,
+      -orbitPitchLimit,
+      orbitPitchLimit);
+
     RebuildOrbitTarget();
   }
 
@@ -462,11 +528,7 @@ public class CameraOrbitalController : MonoBehaviour
     SyncOrbitFromTarget();
 
     // Update zoom slider to the new distance to the center
-    if (zoomSlider != null)
-    {
-      float relative = Mathf.InverseLerp(orbitRadiusMin, orbitRadiusMax, orbitRadius);
-      zoomSlider.SetValueWithoutNotify(relative);
-    }
+    SyncZoomSliderFromRadius();
 
     SyncDateSliderFromCurrentFocus();
   }
@@ -507,11 +569,7 @@ public class CameraOrbitalController : MonoBehaviour
       transform.rotation = targetRot;
     }
 
-    if (zoomSlider != null)
-    {
-      float relative = Mathf.InverseLerp(orbitRadiusMin, orbitRadiusMax, orbitRadius);
-      zoomSlider.SetValueWithoutNotify(relative);
-    }
+    SyncZoomSliderFromRadius();
 
     lastPivotPos = ActivePivotPos;
     pivotCompensation = Vector3.zero;
