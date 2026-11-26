@@ -1,0 +1,151 @@
+name: Build Unity WebGL runtime and plugin
+
+run-name: Unity WebGL build for ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_runtime:
+        description: "Commit the imported compact runtime (unity-webgl/Build/runtime-*) back to this branch"
+        required: false
+        default: true
+        type: boolean
+      run_tests:
+        description: "Run Unity EditMode tests"
+        required: false
+        default: true
+        type: boolean
+  push:
+    paths:
+      - "unity/ReverySkyMap/Assets/**"
+      - "unity/ReverySkyMap/Packages/**"
+      - "unity/ReverySkyMap/ProjectSettings/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unity-webgl-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UNITY_PROJECT_PATH: unity/ReverySkyMap
+
+jobs:
+  unity-tests:
+    name: Unity EditMode tests
+    if: github.event_name == 'push' || inputs.run_tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          large-packages: false
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.UNITY_PROJECT_PATH }}/Library
+          key: unity-library-test-${{ hashFiles('unity/ReverySkyMap/Packages/packages-lock.json', 'unity/ReverySkyMap/ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: unity-library-test-
+
+      - name: Run EditMode tests
+        uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: ${{ env.UNITY_PROJECT_PATH }}
+          testMode: editmode
+          githubToken: ${{ github.token }}
+          checkName: Unity EditMode test results
+
+  webgl-build:
+    name: Unity WebGL build and plugin package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          large-packages: false
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.UNITY_PROJECT_PATH }}/Library
+          key: unity-library-webgl-${{ hashFiles('unity/ReverySkyMap/Packages/packages-lock.json', 'unity/ReverySkyMap/ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: unity-library-webgl-
+
+      - name: Build Unity WebGL export
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: ${{ env.UNITY_PROJECT_PATH }}
+          targetPlatform: WebGL
+          buildsPath: unity-build
+          chownFilesTo: "1001:1001"
+
+      - name: Locate WebGL export root
+        id: export
+        run: |
+          loader="$(find unity-build -path '*/Build/*.loader.js' -print -quit)"
+          if [ -z "$loader" ]; then
+            echo "Unity WebGL loader not found under unity-build/" >&2
+            find unity-build -maxdepth 4 >&2 || true
+            exit 1
+          fi
+          echo "root=$(dirname "$(dirname "$loader")")" >> "$GITHUB_OUTPUT"
+
+      - name: Import WebGL export into unity-webgl/
+        shell: pwsh
+        run: ./scripts/import-unity-webgl.ps1 -ExportRoot "${{ steps.export.outputs.root }}"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build plugin
+        run: npm run build
+
+      - name: Verify plugin
+        run: npm run check
+
+      - name: Upload plugin build
+        uses: actions/upload-artifact@v4
+        with:
+          name: reverysky-map-plugin
+          path: |
+            main.js
+            manifest.json
+            styles.css
+          if-no-files-found: error
+
+      - name: Commit imported compact runtime
+        if: github.event_name == 'workflow_dispatch' && inputs.commit_runtime
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add unity-webgl/Build/build-config.json unity-webgl/Build/runtime-entry.js unity-webgl/Build/runtime-core.js unity-webgl/Build/runtime-data.* unity-webgl/Build/runtime-code.*
+          if git diff --cached --quiet; then
+            echo "Compact runtime unchanged; nothing to commit."
+            exit 0
+          fi
+          git commit -m "Update compact Unity WebGL runtime from CI build"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

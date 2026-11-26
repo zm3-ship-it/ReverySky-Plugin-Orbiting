@@ -30,6 +30,15 @@ Generated local artifacts that remain untracked:
 - original Unity WebGL export files in `unity-webgl/Build/`
 - `unity-webgl/TemplateData/*`
 
+## CI Unity WebGL Build
+
+`.github/workflows/unity-webgl-build.yml` builds the Unity WebGL export on GitHub Actions (game-ci), imports it with `scripts/import-unity-webgl.ps1`, then runs `npm run build` and `npm run check`.
+
+- Triggers: manual `workflow_dispatch`, and pushes that change `unity/ReverySkyMap/Assets`, `Packages`, or `ProjectSettings`.
+- Output: workflow artifact `reverysky-map-plugin` with `main.js`, `manifest.json`, and `styles.css`.
+- Manual runs with `commit_runtime` enabled commit the refreshed compact runtime (`unity-webgl/Build/build-config.json`, `runtime-*`) back to the branch.
+- Required repository secrets: `UNITY_EMAIL`, `UNITY_PASSWORD`, and `UNITY_LICENSE` (contents of a Unity Personal `.ulf` license file; see the game-ci activation guide at https://game.ci/docs/github/activation).
+
 ## Prerequisites
 - Windows environment with PowerShell.
 - Node.js and npm available on PATH.
